@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LED 신호 전송 테스트 (Web Serial)</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Malgun Gothic", "맑은 고딕", sans-serif;
+    margin: 0; padding: 24px; background: #1e1e1e; color: #e6e6e6;
+    line-height: 1.5;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #9a9a9a; font-size: 13px; margin-bottom: 20px; }
+  .panel {
+    background: #2a2a2a; border: 1px solid #3a3a3a; border-radius: 8px;
+    padding: 16px; margin-bottom: 16px;
+  }
+  .panel h2 { font-size: 14px; margin: 0 0 12px; color: #4fc3f7; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  label { font-size: 13px; color: #cfcfcf; }
+  select, input[type=text] {
+    background: #1e1e1e; color: #e6e6e6; border: 1px solid #444;
+    border-radius: 4px; padding: 6px 8px; font-size: 13px;
+  }
+  button {
+    cursor: pointer; border: none; border-radius: 4px; font-size: 13px;
+    padding: 8px 14px; background: #3a7bd5; color: #fff; font-weight: bold;
+  }
+  button:hover { background: #4a8be5; }
+  button:disabled { background: #555; color: #999; cursor: not-allowed; }
+  button.danger { background: #b03a3a; }
+  button.danger:hover { background: #c04a4a; }
+  button.off { background: #555; }
+  #status {
+    display: inline-block; padding: 4px 10px; border-radius: 12px;
+    font-size: 12px; font-weight: bold;
+  }
+  .st-off { background: #5a2a2a; color: #ff9a9a; }
+  .st-on  { background: #2a5a2a; color: #9aff9a; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 6px; border-bottom: 1px solid #333; vertical-align: middle; }
+  .menu-btn { width: 150px; text-align: left; }
+  .cmd-input { width: 90px; }
+  #log {
+    background: #111; border: 1px solid #333; border-radius: 4px;
+    height: 180px; overflow-y: auto; padding: 10px; font-family: monospace;
+    font-size: 12px; white-space: pre-wrap;
+  }
+  .log-tx { color: #9aff9a; }
+  .log-info { color: #7fb0ff; }
+  .log-err { color: #ff8a8a; }
+  .note { font-size: 12px; color: #9a9a9a; }
+  .warn {
+    background: #4a3a1a; border: 1px solid #6a5a2a; color: #ffd98a;
+    padding: 10px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 16px;
+  }
+  code { background: #111; padding: 1px 5px; border-radius: 3px; color: #ffd98a; }
+</style>
+</head>
+<body>
+
+  <h1>LED 신호 전송 테스트</h1>
+  <div class="sub">기존 Flash(.exe)의 <code>fscommand("k1","type")</code> 방식을 Web Serial(COM 포트)로 대체한 테스트 페이지</div>
+
+  <div class="warn">
+    ⚠ <b>Chrome 또는 Edge 브라우저</b>에서 열어주세요. (Firefox·Safari는 Web Serial 미지원)<br>
+    LED 컨트롤러가 시리얼(COM) 포트로 PC에 연결돼 있어야 합니다. 먼저 아래 <b>[포트 연결]</b> → 포트 선택 → 그다음 버튼 클릭.
+  </div>
+
+  <!-- 1. 연결 설정 -->
+  <div class="panel">
+    <h2>1. 연결 설정</h2>
+    <div class="row">
+      <label>통신속도(baud):
+        <select id="baud">
+          <option>4800</option>
+          <option selected>9600</option>
+          <option>19200</option>
+          <option>38400</option>
+          <option>57600</option>
+          <option>115200</option>
+        </select>
+      </label>
+      <label>끝문자:
+        <select id="ending">
+          <option value="">없음</option>
+          <option value="\r" selected>CR (\r)</option>
+          <option value="\n">LF (\n)</option>
+          <option value="\r\n">CRLF (\r\n)</option>
+        </select>
+      </label>
+      <button id="connectBtn">포트 연결</button>
+      <button id="disconnectBtn" class="danger" disabled>연결 해제</button>
+      <span id="status" class="st-off">연결 안됨</span>
+    </div>
+    <p class="note" style="margin-bottom:0">
+      ※ 통신속도·끝문자는 LED 장비 사양에 맞춰 바꾸세요. 모르면 9600 / CR 부터 시도해 보세요.
+    </p>
+  </div>
+
+  <!-- 2. 버튼(메뉴별 신호) -->
+  <div class="panel">
+    <h2>2. 메뉴 버튼 → LED 신호 전송</h2>
+    <table id="menuTable"></table>
+    <p class="note">※ 가운데 칸의 신호값은 직접 수정할 수 있습니다. 장비가 다른 형식을 쓰면 여기서 바꿔 테스트하세요.</p>
+  </div>
+
+  <!-- 3. 직접 전송 -->
+  <div class="panel">
+    <h2>3. 직접 신호 입력 전송</h2>
+    <div class="row">
+      <input type="text" id="customCmd" placeholder="예: k1, off, 임의 문자열…" style="width:220px">
+      <button id="customSend">전송</button>
+    </div>
+  </div>
+
+  <!-- 4. 로그 -->
+  <div class="panel">
+    <h2>4. 전송 로그</h2>
+    <div id="log"></div>
+    <div class="row" style="margin-top:8px">
+      <button id="clearLog" class="off">로그 지우기</button>
+    </div>
+  </div>
+
+  <p class="note" style="max-width:780px">
+    💡 이 페이지는 "버튼 클릭 → 시리얼 포트로 신호 전송"만 합니다.
+    실제 LED 점등은 받는 쪽(LED 컨트롤러)이 이 신호 형식을 인식해야 동작합니다.
+    예전 Flash와 동일한 신호(<code>k1</code> 등)를 같은 COM 포트로 보내므로,
+    장비가 그대로면 켜질 가능성이 높습니다. 켜지지 않으면 통신속도·끝문자·신호값을 조정해 보세요.
+  </p>
+
+<script>
+  // ===== 메뉴 ↔ 신호 매핑 (기존 fscommand 값 그대로) =====
+  const MENU = [
+    { label: "로고 / 사업개요 (끄기)", cmd: "off" },
+    { label: "HOME",        cmd: "k0"  },
+    { label: "59A",         cmd: "k1"  },
+    { label: "59B",         cmd: "k2"  },
+    { label: "74A",         cmd: "k3"  },
+    { label: "84A",         cmd: "k4"  },
+    { label: "84B",         cmd: "k5"  },
+    { label: "84C",         cmd: "k6"  },
+    { label: "109A",        cmd: "k7"  },
+    { label: "스카이라운지", cmd: "k13" },
+    { label: "판매시설",     cmd: "k14" },
+  ];
+
+  let port = null;
+  let writer = null;
+
+  const $ = (id) => document.getElementById(id);
+  const logEl = $("log");
+
+  function log(msg, cls = "log-info") {
+    const t = new Date().toLocaleTimeString();
+    const line = document.createElement("div");
+    line.className = cls;
+    line.textContent = `[${t}] ${msg}`;
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+
+  // 끝문자 select 값(\r 등 문자열)을 실제 제어문자로 변환
+  function endingChars() {
+    return $("ending").value.replace(/\\r/g, "\r").replace(/\\n/g, "\n");
+  }
+
+  // ===== 버튼 테이블 생성 =====
+  const table = $("menuTable");
+  MENU.forEach((m) => {
+    const tr = document.createElement("tr");
+
+    const tdBtn = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.className = "menu-btn" + (m.cmd === "off" ? " off" : "");
+    btn.textContent = m.label;
+    tdBtn.appendChild(btn);
+
+    const tdCmd = document.createElement("td");
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.className = "cmd-input";
+    inp.value = m.cmd;
+    tdCmd.appendChild(inp);
+
+    const tdHint = document.createElement("td");
+    tdHint.className = "note";
+    tdHint.textContent = `신호: "${m.cmd}"`;
+
+    btn.addEventListener("click", () => send(inp.value));
+
+    tr.append(tdBtn, tdCmd, tdHint);
+    table.appendChild(tr);
+  });
+
+  // ===== 연결 =====
+  async function connect() {
+    if (!("serial" in navigator)) {
+      log("이 브라우저는 Web Serial을 지원하지 않습니다. Chrome/Edge로 열어주세요.", "log-err");
+      alert("Chrome 또는 Edge 브라우저에서 열어주세요.");
+      return;
+    }
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: Number($("baud").value) });
+      writer = port.writable.getWriter();
+      setConnected(true);
+      log(`포트 연결됨 (baud ${$("baud").value})`, "log-info");
+    } catch (e) {
+      log("연결 실패/취소: " + e.message, "log-err");
+    }
+  }
+
+  async function disconnect() {
+    try {
+      if (writer) { await writer.releaseLock(); writer = null; }
+      if (port) { await port.close(); port = null; }
+      setConnected(false);
+      log("연결 해제됨", "log-info");
+    } catch (e) {
+      log("해제 중 오류: " + e.message, "log-err");
+    }
+  }
+
+  function setConnected(on) {
+    $("connectBtn").disabled = on;
+    $("disconnectBtn").disabled = !on;
+    const st = $("status");
+    st.textContent = on ? "연결됨" : "연결 안됨";
+    st.className = on ? "st-on" : "st-off";
+  }
+
+  // ===== 신호 전송 =====
+  async function send(cmd) {
+    if (!writer) {
+      log("먼저 [포트 연결]을 해주세요.", "log-err");
+      return;
+    }
+    const payload = cmd + endingChars();
+    try {
+      await writer.write(new TextEncoder().encode(payload));
+      const shown = cmd + ($("ending").value ? " + " + $("ending").value : "");
+      log("전송 → " + shown, "log-tx");
+    } catch (e) {
+      log("전송 실패: " + e.message, "log-err");
+    }
+  }
+
+  // ===== 이벤트 =====
+  $("connectBtn").addEventListener("click", connect);
+  $("disconnectBtn").addEventListener("click", disconnect);
+  $("customSend").addEventListener("click", () => send($("customCmd").value));
+  $("customCmd").addEventListener("keydown", (e) => { if (e.key === "Enter") send($("customCmd").value); });
+  $("clearLog").addEventListener("click", () => { logEl.innerHTML = ""; });
+
+  log("페이지 준비됨. [포트 연결]을 눌러 시작하세요.", "log-info");
+</script>
+</body>
+</html>
